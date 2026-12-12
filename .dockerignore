@@ -1,0 +1,12 @@
+
+**/bin/
+**/obj/
+**/out/
+.vs/
+.git/
+.vscode/
+**/TestResults/
+.env
+*.user
+*.suo
+README.md
