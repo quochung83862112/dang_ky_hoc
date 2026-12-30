@@ -1,0 +1,94 @@
+@page "/audit"
+@rendermode InteractiveServer
+@inject RegistrationApiClient ApiClient
+
+<PageTitle>Lịch sử thay đổi (Audit Worker)</PageTitle>
+
+<div class="container-fluid py-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h2 class="mb-1">Lịch sử thay đổi đăng ký</h2>
+            <p class="text-muted mb-0">Dữ liệu do Audit Worker tiêu thụ từ RabbitMQ và lưu vào PostgreSQL.</p>
+        </div>
+        <button class="btn btn-outline-primary btn-sm" @onclick="LoadLogsAsync" disabled="@_loading">
+            @(_loading ? "Đang tải..." : "Làm mới")
+        </button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger">@_error</div>
+    }
+
+    <div class="card shadow-sm">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Thời gian</th>
+                        <th>Sự kiện</th>
+                        <th>Đối tượng</th>
+                        <th>Mã đăng ký</th>
+                        <th>Chi tiết JSON</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_logs.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="5" class="text-center py-4 text-muted">Chưa có bản ghi audit nào.</td>
+                        </tr>
+                    }
+                    else
+                    {
+                        @foreach (var log in _logs)
+                        {
+                            <tr>
+                                <td><small>@log.CreatedAt.ToLocalTime().ToString("HH:mm:ss dd/MM/yyyy")</small></td>
+                                <td>
+                                    <span class="badge @(log.Action == "RegistrationCreated" ? "bg-success" : "bg-warning text-dark")">
+                                        @log.Action
+                                    </span>
+                                </td>
+                                <td>@log.EntityType</td>
+                                <td><code>@log.EntityId</code></td>
+                                <td><code class="small">@log.DetailsJson</code></td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly List<AuditLogDto> _logs = [];
+    private bool _loading;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadLogsAsync();
+    }
+
+    private async Task LoadLogsAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            var data = await ApiClient.GetAuditLogsAsync();
+            _logs.Clear();
+            _logs.AddRange(data);
+        }
+        catch (Exception ex)
+        {
+            _error = $"Không thể tải audit logs: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

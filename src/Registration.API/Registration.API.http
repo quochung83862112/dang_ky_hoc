@@ -1,6 +1,36 @@
-@Registration.API_HostAddress = http://localhost:5120
+@RegistrationApi = http://localhost:5120
+@StudentId = 22222222-2222-2222-2222-222222222201
+@CourseId = 11111111-1111-1111-1111-111111111105
 
-GET {{Registration.API_HostAddress}}/weatherforecast/
+### 1. Danh sách lớp học phần và số chỗ còn lại
+GET {{RegistrationApi}}/courses
 Accept: application/json
 
-###
+### 2. Chi tiết một lớp học phần
+GET {{RegistrationApi}}/courses/{{CourseId}}
+Accept: application/json
+
+### 3. Danh sách sinh viên mẫu
+GET {{RegistrationApi}}/students
+Accept: application/json
+
+### 4. Đăng ký học phần
+POST {{RegistrationApi}}/registrations
+Content-Type: application/json
+
+{
+  "studentId": "{{StudentId}}",
+  "courseId": "{{CourseId}}"
+}
+
+### 5. Danh sách học phần đã đăng ký của sinh viên
+GET {{RegistrationApi}}/students/{{StudentId}}/registrations
+Accept: application/json
+
+### 6. Hủy đăng ký (thay bằng registrationId vừa tạo)
+DELETE {{RegistrationApi}}/registrations/00000000-0000-0000-0000-000000000000
+Accept: application/json
+
+### 7. Xem lịch sử Audit Log
+GET {{RegistrationApi}}/audit-logs?limit=20
+Accept: application/json

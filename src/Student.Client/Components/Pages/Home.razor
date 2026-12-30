@@ -1,7 +1,503 @@
-﻿@page "/"
+@page "/"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.SignalR.Client
+@inject RegistrationApiClient ApiClient
+@inject IConfiguration Configuration
+@implements IAsyncDisposable
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Đăng ký học phần thời gian thực</PageTitle>
 
-<h1>Hello, world!</h1>
+<div class="container-fluid py-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+            <h2 class="mb-1">Hệ thống đăng ký học phần thời gian thực</h2>
+            <p class="text-muted mb-0">
+                Tra cứu sức chứa qua gRPC, đăng ký/hủy qua REST API và nhận cập nhật chỗ trống trực tiếp qua SignalR.
+            </p>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <span class="badge @SignalRBadgeClass px-3 py-2">
+                @SignalRStatusText
+            </span>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="ReloadAllAsync" disabled="@_isLoading">
+                Làm mới
+            </button>
+        </div>
+    </div>
 
-Welcome to your new app.
+    @if (!string.IsNullOrWhiteSpace(_feedbackMessage))
+    {
+        <div class="alert @(_feedbackIsError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
+            @_feedbackMessage
+            <button type="button" class="btn-close" @onclick="() => _feedbackMessage = null"></button>
+        </div>
+    }
+
+    <div class="card shadow-sm mb-4">
+        <div class="card-body">
+            <div class="row g-3 align-items-end">
+                <div class="col-md-6">
+                    <label class="form-label fw-semibold" for="studentSelect">Sinh viên đang thao tác</label>
+                    <select id="studentSelect" class="form-select" @bind="SelectedStudentIdString" @bind:after="OnStudentChangedAsync">
+                        @foreach (var student in _students)
+                        {
+                            <option value="@student.Id">@student.StudentCode - @student.FullName (@student.Email)</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label fw-semibold" for="searchCourse">Tìm kiếm lớp học phần</label>
+                    <input id="searchCourse"
+                           class="form-control"
+                           placeholder="Nhập mã hoặc tên học phần..."
+                           @bind="_searchTerm"
+                           @bind:event="oninput" />
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-8">
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Danh sách lớp học phần (@FilteredCourses.Count)</h5>
+                    <small class="text-muted">Cập nhật tự động theo sự kiện SignalR</small>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Mã HP</th>
+                                <th>Tên học phần</th>
+                                <th class="text-center">Tín chỉ</th>
+                                <th style="min-width: 170px;">Sức chứa</th>
+                                <th class="text-center">Còn lại</th>
+                                <th class="text-end">Thao tác</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_isLoading && _courses.Count == 0)
+                            {
+                                <tr>
+                                    <td colspan="6" class="text-center py-4 text-muted">Đang tải danh sách học phần...</td>
+                                </tr>
+                            }
+                            else if (FilteredCourses.Count == 0)
+                            {
+                                <tr>
+                                    <td colspan="6" class="text-center py-4 text-muted">Không có lớp học phần phù hợp.</td>
+                                </tr>
+                            }
+                            else
+                            {
+                                @foreach (var course in FilteredCourses)
+                                {
+                                    var isRegistered = _activeRegisteredCourseIds.Contains(course.Id);
+                                    var isFull = course.RemainingSlots <= 0;
+                                    var ratio = course.Capacity > 0 ? (int)Math.Round(course.RegisteredCount * 100.0 / course.Capacity) : 100;
+
+                                    <tr>
+                                        <td class="fw-semibold">@course.CourseCode</td>
+                                        <td>
+                                            <div>@course.Name</div>
+                                            @if (!string.IsNullOrWhiteSpace(course.Description))
+                                            {
+                                                <small class="text-muted">@course.Description</small>
+                                            }
+                                        </td>
+                                        <td class="text-center">@course.Credits</td>
+                                        <td>
+                                            <div class="d-flex justify-content-between small mb-1">
+                                                <span>@course.RegisteredCount / @course.Capacity</span>
+                                                <span>@ratio%</span>
+                                            </div>
+                                            <div class="progress" style="height: 8px;">
+                                                <div class="progress-bar @(isFull ? "bg-danger" : ratio >= 80 ? "bg-warning" : "bg-success")"
+                                                     style="width: @ratio%"></div>
+                                            </div>
+                                        </td>
+                                        <td class="text-center">
+                                            <span class="badge @(isFull ? "bg-danger" : course.RemainingSlots <= 5 ? "bg-warning text-dark" : "bg-success")">
+                                                @course.RemainingSlots chỗ
+                                            </span>
+                                        </td>
+                                        <td class="text-end">
+                                            @if (isRegistered)
+                                            {
+                                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1">
+                                                    Đã đăng ký
+                                                </span>
+                                            }
+                                            else if (isFull)
+                                            {
+                                                <button class="btn btn-sm btn-outline-danger" disabled>Hết chỗ</button>
+                                            }
+                                            else
+                                            {
+                                                <button class="btn btn-sm btn-primary"
+                                                        disabled="@(_busyCourseId == course.Id || _selectedStudentId == Guid.Empty)"
+                                                        @onclick="() => RegisterAsync(course.Id)">
+                                                    @(_busyCourseId == course.Id ? "Đang xử lý..." : "Đăng ký")
+                                                </button>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card shadow-sm">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Học phần đã đăng ký (@_studentRegistrations.Count)</h5>
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input"
+                               type="checkbox"
+                               id="showCancelledSwitch"
+                               @bind="_includeCancelled"
+                               @bind:after="LoadStudentRegistrationsAsync" />
+                        <label class="form-check-label small" for="showCancelledSwitch">Hiện cả đã hủy</label>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Mã HP</th>
+                                <th>Tên học phần</th>
+                                <th>Trạng thái</th>
+                                <th>Thời gian</th>
+                                <th class="text-end">Thao tác</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_studentRegistrations.Count == 0)
+                            {
+                                <tr>
+                                    <td colspan="5" class="text-center py-3 text-muted">Sinh viên chưa có đăng ký nào.</td>
+                                </tr>
+                            }
+                            else
+                            {
+                                @foreach (var reg in _studentRegistrations)
+                                {
+                                    var isActive = string.Equals(reg.Status, "Registered", StringComparison.OrdinalIgnoreCase);
+                                    <tr>
+                                        <td class="fw-semibold">@reg.CourseCode</td>
+                                        <td>@reg.CourseName</td>
+                                        <td>
+                                            <span class="badge @(isActive ? "bg-success" : "bg-secondary")">
+                                                @(isActive ? "Đã đăng ký" : "Đã hủy")
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <small>@reg.RegisteredAt.ToLocalTime().ToString("HH:mm:ss dd/MM/yyyy")</small>
+                                        </td>
+                                        <td class="text-end">
+                                            @if (isActive)
+                                            {
+                                                <button class="btn btn-sm btn-outline-danger"
+                                                        disabled="@(_busyRegistrationId == reg.Id)"
+                                                        @onclick="() => CancelRegistrationAsync(reg.Id)">
+                                                    @(_busyRegistrationId == reg.Id ? "Đang hủy..." : "Hủy đăng ký")
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <small class="text-muted">Đã hủy @(reg.CancelledAt?.ToLocalTime().ToString("HH:mm:ss"))</small>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-4">
+            <div class="card shadow-sm">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0">Luồng cập nhật thời gian thực (SignalR)</h5>
+                </div>
+                <div class="card-body p-0">
+                    @if (_liveFeed.Count == 0)
+                    {
+                        <div class="p-4 text-center text-muted">
+                            Chưa có sự kiện mới. Hãy thử đăng ký hoặc hủy một học phần (hoặc mở tab trình duyệt thứ hai để xem đồng bộ tức thì).
+                        </div>
+                    }
+                    else
+                    {
+                        <ul class="list-group list-group-flush">
+                            @foreach (var item in _liveFeed)
+                            {
+                                var isCreated = item.EventType == RegistrationEventTypes.RegistrationCreated;
+                                <li class="list-group-item">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <span class="badge @(isCreated ? "bg-success-subtle text-success" : "bg-warning-subtle text-dark")">
+                                            @item.EventType
+                                        </span>
+                                        <small class="text-muted">@item.OccurredAt.ToLocalTime().ToString("HH:mm:ss")</small>
+                                    </div>
+                                    <div class="fw-semibold">@item.CourseCode - @item.CourseName</div>
+                                    <div class="small text-muted">
+                                        SV: @item.StudentCode (@item.StudentName) · Còn lại: <strong>@item.RemainingSlots / @item.Capacity</strong>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly List<CourseDto> _courses = [];
+    private readonly List<StudentDto> _students = [];
+    private readonly List<RegistrationDto> _studentRegistrations = [];
+    private readonly HashSet<Guid> _activeRegisteredCourseIds = [];
+    private readonly List<CourseCapacityChangedNotification> _liveFeed = [];
+
+    private HubConnection? _hubConnection;
+    private Guid _selectedStudentId;
+    private Guid? _busyCourseId;
+    private Guid? _busyRegistrationId;
+    private bool _isLoading;
+    private bool _includeCancelled;
+    private string _searchTerm = string.Empty;
+    private string? _feedbackMessage;
+    private bool _feedbackIsError;
+
+    private string SelectedStudentIdString
+    {
+        get => _selectedStudentId == Guid.Empty ? string.Empty : _selectedStudentId.ToString();
+        set => _selectedStudentId = Guid.TryParse(value, out var parsed) ? parsed : Guid.Empty;
+    }
+
+    private List<CourseDto> FilteredCourses =>
+        string.IsNullOrWhiteSpace(_searchTerm)
+            ? _courses
+            : _courses.Where(c =>
+                c.CourseCode.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase)
+                || c.Name.Contains(_searchTerm, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private string SignalRStatusText => _hubConnection?.State switch
+    {
+        HubConnectionState.Connected => "SignalR: Đã kết nối",
+        HubConnectionState.Reconnecting => "SignalR: Đang kết nối lại...",
+        HubConnectionState.Connecting => "SignalR: Đang kết nối...",
+        _ => "SignalR: Ngoại tuyến"
+    };
+
+    private string SignalRBadgeClass => _hubConnection?.State switch
+    {
+        HubConnectionState.Connected => "bg-success",
+        HubConnectionState.Reconnecting or HubConnectionState.Connecting => "bg-warning text-dark",
+        _ => "bg-secondary"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadAllAsync();
+        await ConnectSignalRAsync();
+    }
+
+    private async Task ReloadAllAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            var studentsTask = ApiClient.GetStudentsAsync();
+            var coursesTask = ApiClient.GetCoursesAsync();
+            await Task.WhenAll(studentsTask, coursesTask);
+
+            _students.Clear();
+            _students.AddRange(studentsTask.Result);
+
+            _courses.Clear();
+            _courses.AddRange(coursesTask.Result);
+
+            if (_selectedStudentId == Guid.Empty && _students.Count > 0)
+            {
+                _selectedStudentId = _students[0].Id;
+            }
+
+            await LoadStudentRegistrationsAsync();
+        }
+        catch (Exception ex)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = $"Không thể kết nối tới Registration.API: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task OnStudentChangedAsync()
+    {
+        _feedbackMessage = null;
+        await LoadStudentRegistrationsAsync();
+    }
+
+    private async Task LoadStudentRegistrationsAsync()
+    {
+        _studentRegistrations.Clear();
+        _activeRegisteredCourseIds.Clear();
+
+        if (_selectedStudentId == Guid.Empty)
+        {
+            return;
+        }
+
+        var regs = await ApiClient.GetStudentRegistrationsAsync(_selectedStudentId, _includeCancelled);
+        _studentRegistrations.AddRange(regs);
+
+        foreach (var reg in regs.Where(r => string.Equals(r.Status, "Registered", StringComparison.OrdinalIgnoreCase)))
+        {
+            _activeRegisteredCourseIds.Add(reg.CourseId);
+        }
+    }
+
+    private async Task RegisterAsync(Guid courseId)
+    {
+        if (_selectedStudentId == Guid.Empty)
+        {
+            return;
+        }
+
+        _busyCourseId = courseId;
+        _feedbackMessage = null;
+        try
+        {
+            var result = await ApiClient.RegisterAsync(_selectedStudentId, courseId);
+            if (result.Success && result.Data is not null)
+            {
+                _feedbackIsError = false;
+                _feedbackMessage = $"Đăng ký thành công học phần {result.Data.CourseCode}!";
+                await RefreshCoursesAndRegistrationsAsync();
+            }
+            else
+            {
+                _feedbackIsError = true;
+                _feedbackMessage = result.ErrorMessage;
+                await RefreshCoursesAndRegistrationsAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = $"Lỗi khi đăng ký: {ex.Message}";
+        }
+        finally
+        {
+            _busyCourseId = null;
+        }
+    }
+
+    private async Task CancelRegistrationAsync(Guid registrationId)
+    {
+        _busyRegistrationId = registrationId;
+        _feedbackMessage = null;
+        try
+        {
+            var result = await ApiClient.CancelRegistrationAsync(registrationId);
+            if (result.Success && result.Data is not null)
+            {
+                _feedbackIsError = false;
+                _feedbackMessage = $"Đã hủy đăng ký học phần {result.Data.CourseCode}.";
+                await RefreshCoursesAndRegistrationsAsync();
+            }
+            else
+            {
+                _feedbackIsError = true;
+                _feedbackMessage = result.ErrorMessage;
+            }
+        }
+        catch (Exception ex)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = $"Lỗi khi hủy đăng ký: {ex.Message}";
+        }
+        finally
+        {
+            _busyRegistrationId = null;
+        }
+    }
+
+    private async Task RefreshCoursesAndRegistrationsAsync()
+    {
+        var coursesTask = ApiClient.GetCoursesAsync();
+        var regsTask = LoadStudentRegistrationsAsync();
+        await Task.WhenAll(coursesTask, regsTask);
+
+        _courses.Clear();
+        _courses.AddRange(coursesTask.Result);
+    }
+
+    private async Task ConnectSignalRAsync()
+    {
+        var hubUrl = Configuration["Services:NotificationHub"] ?? "http://localhost:5056/hubs/course-capacity";
+        _hubConnection = new HubConnectionBuilder()
+            .WithUrl(hubUrl)
+            .WithAutomaticReconnect()
+            .Build();
+
+        _hubConnection.On<CourseCapacityChangedNotification>(
+            "CourseCapacityUpdated",
+            async notification =>
+            {
+                await InvokeAsync(() =>
+                {
+                    var index = _courses.FindIndex(c => c.Id == notification.CourseId);
+                    if (index >= 0)
+                    {
+                        var existing = _courses[index];
+                        _courses[index] = existing with
+                        {
+                            Capacity = notification.Capacity,
+                            RegisteredCount = notification.RegisteredCount,
+                            RemainingSlots = notification.RemainingSlots
+                        };
+                    }
+
+                    _liveFeed.Insert(0, notification);
+                    if (_liveFeed.Count > 15)
+                    {
+                        _liveFeed.RemoveAt(_liveFeed.Count - 1);
+                    }
+
+                    StateHasChanged();
+                });
+            });
+
+        _hubConnection.Reconnecting += _ => InvokeAsync(StateHasChanged);
+        _hubConnection.Reconnected += _ => InvokeAsync(StateHasChanged);
+        _hubConnection.Closed += _ => InvokeAsync(StateHasChanged);
+
+        try
+        {
+            await _hubConnection.StartAsync();
+        }
+        catch
+        {
+            // Keep UI usable even if Notification.Service is not running yet.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_hubConnection is not null)
+        {
+            await _hubConnection.DisposeAsync();
+        }
+    }
+}

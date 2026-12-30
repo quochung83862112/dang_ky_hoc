@@ -1,14 +1,33 @@
+using CourseCapacity.Service.Data;
 using CourseCapacity.Service.Services;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
 builder.Services.AddGrpc();
+
+var capacityConnection =
+    builder.Configuration.GetConnectionString("CapacityDb")
+    ?? throw new InvalidOperationException("Missing CapacityDb connection string.");
+
+builder.Services.AddDbContext<CapacityDbContext>(options =>
+    options.UseNpgsql(
+        capacityConnection,
+        npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory_Capacity")));
+
+builder.Services.AddScoped<ICapacityStore, EfCoreCapacityStore>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-app.MapGrpcService<GreeterService>();
-app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client. To learn how to create a client, visit: https://go.microsoft.com/fwlink/?linkid=2086909");
+if (builder.Configuration.GetValue("Database:AutoMigrate", true))
+{
+    await CapacitySeeder.InitializeAndSeedAsync(app.Services);
+}
+
+app.MapGrpcService<CourseCapacityGrpcService>();
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "CourseCapacity.Service" }));
+app.MapGet("/", () => "CourseCapacity.Service gRPC endpoint. Use a gRPC client to communicate.");
 
 app.Run();
+
+public partial class Program;

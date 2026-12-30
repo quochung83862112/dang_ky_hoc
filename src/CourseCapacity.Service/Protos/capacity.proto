@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+option csharp_namespace = "CourseCapacity.Contracts.Grpc";
+
+package capacity;
+
+service CourseCapacityGrpc {
+  rpc CheckCapacity (CourseIdRequest) returns (CapacityInfoReply);
+  rpc GetAllCapacities (GetAllCapacitiesRequest) returns (GetAllCapacitiesReply);
+  rpc ReserveSlot (CourseIdRequest) returns (CapacityMutationReply);
+  rpc ReleaseSlot (CourseIdRequest) returns (CapacityMutationReply);
+}
+
+message CourseIdRequest {
+  string course_id = 1;
+}
+
+message GetAllCapacitiesRequest {
+  repeated string course_ids = 1;
+}
+
+message CapacityInfoReply {
+  bool found = 1;
+  string course_id = 2;
+  int32 capacity = 3;
+  int32 registered_count = 4;
+  int32 remaining_slots = 5;
+  bool has_available_slot = 6;
+}
+
+message GetAllCapacitiesReply {
+  repeated CapacityInfoReply items = 1;
+}
+
+enum MutationFailureReason {
+  MUTATION_FAILURE_REASON_NONE = 0;
+  MUTATION_FAILURE_REASON_INVALID_COURSE_ID = 1;
+  MUTATION_FAILURE_REASON_COURSE_NOT_FOUND = 2;
+  MUTATION_FAILURE_REASON_COURSE_FULL = 3;
+  MUTATION_FAILURE_REASON_NO_RESERVED_SLOTS = 4;
+}
+
+message CapacityMutationReply {
+  bool success = 1;
+  string message = 2;
+  MutationFailureReason failure_reason = 3;
+  string course_id = 4;
+  int32 capacity = 5;
+  int32 registered_count = 6;
+  int32 remaining_slots = 7;
+}
